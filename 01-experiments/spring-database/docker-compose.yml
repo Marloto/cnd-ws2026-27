@@ -1,0 +1,10 @@
+services:
+  mariadb:
+    image: mariadb:11
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: example
+      MARIADB_USER: example
+      MARIADB_PASSWORD: example
+    ports:
+      - "3306:3306"
