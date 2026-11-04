@@ -1,0 +1,96 @@
+@baseUrl = http://localhost:8080
+@postId = {{createPost.response.headers.Location}}
+
+
+###
+
+GET http://localhost:8080/api/hello
+
+###
+
+GET http://localhost:8080/api/hello2/ich
+
+###
+
+POST http://localhost:8080/api/hello3
+Content-Type: text/plain
+
+TestMessage
+
+
+
+###
+
+POST http://localhost:8080/api/hello4
+Content-Type: application/json
+
+{
+  "msg": "Abc"
+}
+
+
+###
+
+GET http://localhost:8080/api/error
+
+
+
+### List all posts
+GET {{baseUrl}}/api/posts
+
+###
+GET {{baseUrl}}/api/posts/bcb4b32a-f944-4b70-8354-38d02d1ba96e
+
+### Create a new post
+# @name createPost
+POST {{baseUrl}}/api/posts
+Content-Type: application/json
+
+{
+  "title": "My First Post",
+  "content": "This is the content of my first post"
+}
+
+### Get the created post
+GET {{postId}}
+
+### Update the post
+PUT {{postId}}
+Content-Type: application/json
+
+{
+  "title": "Updated Post Title",
+  "content": "This content has been updated"
+}
+
+### Get updated post
+GET {{postId}}
+
+### Add a comment to the post
+POST {{postId}}/comments
+Content-Type: application/json
+
+{
+  "author": "John Doe",
+  "content": "Great post!"
+}
+
+### Add another comment
+POST {{postId}}/comments
+Content-Type: application/json
+
+{
+  "author": "Jane Smith",
+  "content": "Very interesting, thanks for sharing!"
+}
+
+### Get all comments for the post
+GET {{postId}}/comments
+
+### Delete the post
+DELETE {{postId}}
+
+### Verify post is deleted (should return 404)
+GET {{postId}}
+
+###
