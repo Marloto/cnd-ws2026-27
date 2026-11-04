@@ -1,0 +1,11 @@
+services:
+  mongodb:
+    image: mongo
+    volumes:
+      - db:/data/db
+    ports:
+      - 27017:27017
+    restart: unless-stopped
+
+volumes:
+  db:
