@@ -1,0 +1,13 @@
+{
+  "name": "secure-notes",
+  "version": "1.0.0",
+  "description": "Notes-API als Beispiel fuer sichere Images und sicheren Container-Betrieb",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "express": "^4.21.0"
+  }
+}
