@@ -1,0 +1,176 @@
+# Gemeinsame Härtung für alle Dienste
+# - read-only Root-Dateisystem, beschreibbar nur Volumes und tmpfs
+# - keine Capabilities, keine Rechteausweitung (SUID)
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp:size=16m,noexec,nosuid,nodev
+  shm_size: 8m
+
+services:
+  # Reverse Proxy: einziger Einstiegspunkt von außen
+  gateway:
+    <<: *hardened
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine   # UID 101, Port 8080
+    ports:
+      - "127.0.0.1:8090:8080"                            # nur lokal erreichbar
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    networks: [edge, frontend]
+    depends_on:
+      auth:
+        condition: service_healthy
+      posts:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits: { cpus: '0.5', memory: 64m, pids: 100 }
+
+  # Statisches Frontend (eigenes Image, Health-Check im Image)
+  frontend:
+    <<: *hardened
+    build:
+      context: frontend/
+    configs:
+      - source: frontend-config
+        target: /usr/share/nginx/html/js/config.js
+    networks: [frontend]
+    deploy:
+      resources:
+        limits: { cpus: '0.25', memory: 32m, pids: 50 }
+
+  # Authentifizierung (eigenes Image, Health-Check im Image)
+  auth:
+    <<: *hardened
+    build:
+      context: auth/
+    init: true                                         # Node als PID 1 reagiert sonst nicht auf SIGTERM
+    environment:
+      - "MONGO_DB_URL=mongodb://mongodb:27017/auth"
+      - "JWT_SECRET=${SECRET:-dev-secret-key-min-32-chars-change-in-prod}"
+      - "NODE_OPTIONS=--max-old-space-size=128"         # Laufzeit kennt das Limit
+    networks: [frontend, auth-backend]
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: '0.5', memory: 192m, pids: 100 }
+
+  mongodb:
+    <<: *hardened
+    image: mongo:9.0.8
+    user: "999:999"                                    # direkt als mongodb starten, kein gosu/chown nötig
+    volumes:
+      - mongodb-data:/data/db
+    environment:
+      MONGO_INITDB_DATABASE: auth
+    networks: [auth-backend]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: '1.0', memory: 512m, pids: 300 }
+
+  # Posts (eigenes Image, Health-Check im Image)
+  posts:
+    <<: *hardened
+    build:
+      context: posts/
+    init: true
+    environment:
+      - "SPRING_JPA_HIBERNATE_DDL_AUTO=update"
+      - "SPRING_DATASOURCE_URL=jdbc:mysql://mysqldb:3306/${MYSQL_DATABASE:-posts_db}"
+      - "SPRING_DATASOURCE_USERNAME=${MYSQL_USER:-posts_user}"
+      - "SPRING_DATASOURCE_PASSWORD=${MYSQL_PASSWORD:-posts_password}"
+      - "MQTT_BROKER=tcp://mosquitto:1883"
+      - "JWT_SECRET=${SECRET:-dev-secret-key-min-32-chars-change-in-prod}"
+    networks: [frontend, posts-backend]
+    depends_on:
+      mysqldb:
+        condition: service_healthy
+      mosquitto:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: '1.0', memory: 512m, pids: 300 }   # JVM: viele Threads (Tomcat, gRPC)
+
+  mysqldb:
+    <<: *hardened
+    image: mysql:9.7.4
+    user: "999:999"                                    # direkt als mysql starten
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+      - /var/run/mysqld:size=1m,uid=999,gid=999,mode=0755,noexec,nosuid,nodev
+    volumes:
+      - mysql-data:/var/lib/mysql
+    environment:
+      - "MYSQL_USER=${MYSQL_USER:-posts_user}"
+      - "MYSQL_PASSWORD=${MYSQL_PASSWORD:-posts_password}"
+      - "MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-root_password}"
+      - "MYSQL_DATABASE=${MYSQL_DATABASE:-posts_db}"
+    networks: [posts-backend]
+    healthcheck:
+      # ping ist auch ohne Anmeldung erfolgreich, sobald der Server antwortet: kein Passwort in der Konfiguration
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits: { cpus: '1.0', memory: 1g, pids: 200 }
+
+  # MQTT-Broker für den Posts-Dienst
+  mosquitto:
+    <<: *hardened
+    image: eclipse-mosquitto:2.1.4-alpine
+    init: true                                         # mosquitto als PID 1 räumt Zombies der Health-Checks nicht auf -> pids-Limit
+    user: "1883:1883"                                  # direkt als mosquitto starten
+    volumes:
+      - mosquitto-data:/mosquitto/data
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    networks: [posts-backend]
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 5 nc -z 127.0.0.1 1883 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: '0.25', memory: 32m, pids: 50 }
+
+# Netzwerke pro Vertrauenszone, nur "edge" hat Zugang nach außen
+networks:
+  edge:
+  frontend:
+    internal: true
+  auth-backend:
+    internal: true
+  posts-backend:
+    internal: true
+
+configs:
+  frontend-config:
+    file: ./frontend-config.js    # read-only Container: nur "file" (Bind-Mount) möglich, kein "content"
+
+volumes:
+  mongodb-data:
+  mosquitto-data:
+  mysql-data:
