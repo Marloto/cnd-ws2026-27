@@ -1,0 +1,73 @@
+# HINWEIS: Beispiele für Konzepte, sind nicht final funktionierend, vgl. 16-microservice-example-docker 
+# für eine lauffähige Version vom Post
+
+# Definiert eine Konfiguration, die ausgehend von dem Ordner gestartet und sync. gehalten wird
+# mehrmals docker compose up führt nur zu einem refresh, keinen weiteren start
+# -> wie zwei Stacks starten?
+# Detached start: docker compose up -d
+services:
+  db:
+    restart: unless-stopped
+    image: mariadb:${MARIA_DB_VERSION}
+    environment:
+      MYSQLDB_ROOT_PASSWORD: ${MYSQL_ROOT_PW}
+    networks:
+      - db-net
+  # Bisher: "docker build -t app . && docker run --name 15-docker-compose-app-1 app"
+  app:
+    build: .
+    restart: unless-stopped
+    #entrypoint: ["service", "nginx"]
+    command: ["node", "server.js"]
+    environment:
+      - DB_PW=${MYSQL_ROOT_PW}
+      - DB_HOST=db
+    depends_on:
+      - db
+    networks:
+      - db-net
+      - proxy-net
+  # Bisher: "docker run --name 15-docker-compose-nginx-1 -p 12345:80 nginx"
+  nginx:
+    restart: unless-stopped
+    image: nginx
+    #volumes:
+      #- /var/www #variante als unnamed docker managed volume
+      #- logs:/var/log/nginx #variante als named docker managed volume
+      #- ./default.conf:/etc/nginx/conf.d/default.conf #variante als mount vom host
+    ports:
+      - 12345:80
+    environment:
+      VAR1: ${NGINX_VAR1}
+      VAR2: KEY2
+    networks:
+      - proxy-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+# Docker Managed Volumes
+# per Name konfigurieren
+volumes:
+  logs:
+
+# Docker Compose startet jeden Stack in einem eigenen Netzwerk
+# -> jeder service kann per name angesprochen werden
+# -> in kurz und langform
+networks:
+  proxy-net:
+  db-net:
+    internal: true
+  
+
+
+# Frage: Was unterscheidet diese beiden Befehle
+# -> Befehl kann man lokal beim Entwickeln gerne nutzen, ist unproblematisch und effizient
+# docker compose up -d --build app
+# -> Auftrennen, wenn Sie keine Downtime der laufenden Anwendung haben wollen, damit sauber geprüft
+#    werden kann, das der Bauprozess erfolgreich ist, besser direkt auslagern in CICD
+# docker compose build app && docker compose up -d app
+# docker compose pull app && docker compose up -d app
